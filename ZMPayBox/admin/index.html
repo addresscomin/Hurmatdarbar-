@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ZM PayBox • Platform Admin</title>
+<style>
+:root{font-family:Inter,system-ui,Arial,sans-serif;color:#18352d;background:#f4f7f5}*{box-sizing:border-box}
+body{margin:0;padding:24px}.wrap{max-width:1100px;margin:auto}.brand{font-weight:800;letter-spacing:.14em;color:#138b5b;font-size:13px}
+h1{font-size:30px;margin:8px 0}p{color:#62736b}.card{background:#fff;border:1px solid #e2e9e5;border-radius:18px;padding:20px;margin:16px 0;box-shadow:0 8px 28px #18352d0a}
+input,textarea,button{font:inherit;border-radius:10px;padding:12px;border:1px solid #dce5e0;width:100%;margin:6px 0}
+button{background:#0f8b5b;color:white;border:0;font-weight:650;cursor:pointer}button.secondary{background:#edf5f0;color:#176b4a}button.danger{background:#a83232}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}.shop{border-top:1px solid #edf1ee;padding:14px 0}.meta{font-size:13px;color:#64756d}.status{font-weight:700;text-transform:uppercase;font-size:12px}.hidden{display:none}.actions{display:flex;gap:8px;flex-wrap:wrap}.actions button{width:auto;min-width:130px}.note{background:#fff7e5;border:1px solid #f0dfb8;padding:12px;border-radius:12px;color:#735318;font-size:13px}
+@media(max-width:640px){body{padding:14px}.row{grid-template-columns:1fr}h1{font-size:24px}}
+</style></head>
+<body><main class="wrap">
+<div class="brand">ZM PAYBOX</div><h1>Platform administration</h1>
+<p>Review shopkeeper verification requests and provider connection requests. Only authorised platform administrators can access this console.</p>
+<section id="login" class="card"><h2>Admin sign in</h2>
+<input id="email" type="email" autocomplete="username" placeholder="Admin email">
+<input id="password" type="password" autocomplete="current-password" placeholder="Password">
+<button id="loginBtn">Sign in</button><p id="loginMsg" class="meta"></p></section>
+<section id="dashboard" class="hidden">
+<div class="row"><div class="card"><h2>Shop verification queue</h2><div id="verificationList">Loading…</div></div>
+<div class="card"><h2>Provider connection requests</h2><div class="note">A request is not a live provider connection. Never mark a provider connected until its official onboarding/callback has been verified by the server.</div><div id="providerList">Loading…</div></div></div>
+<div class="card"><button class="secondary" id="refreshBtn">Refresh queues</button><button class="secondary" id="logoutBtn">Sign out</button><p id="appMsg" class="meta"></p></div>
+</section></main>
+<script>
+const API="https://mijtttzxhguxyjaulekd.supabase.co";
+const KEY="sb_publishable_gPbrRyq7UkIXxqV_jYXK4g_XiXqMpyQ";
+let session=null,adminId=null;
+const $=id=>document.getElementById(id);
+function headers(extra={}){return {"apikey":KEY,"Authorization":"Bearer "+session.access_token,"Content-Type":"application/json",...extra}}
+async function api(path,method="GET",body=null,prefer=null){
+ const h=headers();if(prefer)h.Prefer=prefer;
+ const r=await fetch(API+path,{method,headers:h,body:body?JSON.stringify(body):undefined});
+ const t=await r.text();if(!r.ok)throw new Error(t||("HTTP "+r.status));return t?JSON.parse(t):null;
+}
+$("loginBtn").onclick=async()=>{
+ $("loginMsg").textContent="Checking account…";
+ try{
+  const r=await fetch(API+"/auth/v1/token?grant_type=password",{method:"POST",headers:{"apikey":KEY,"Content-Type":"application/json"},body:JSON.stringify({email:$("email").value.trim(),password:$("password").value})});
+  const j=await r.json();if(!r.ok)throw new Error(j.msg||j.message||"Sign in failed");
+  session=j;
+  const rows=await api("/rest/v1/platform_admins?select=user_id&user_id=eq."+encodeURIComponent(j.user.id));
+  if(!rows.length)throw new Error("This account is not registered as a platform admin.");
+  adminId=j.user.id;$("login").classList.add("hidden");$("dashboard").classList.remove("hidden");await refresh();
+ }catch(e){session=null;$("loginMsg").textContent=e.message}
+};
+$("logoutBtn").onclick=()=>{session=null;adminId=null;$("dashboard").classList.add("hidden");$("login").classList.remove("hidden");$("password").value=""};
+$("refreshBtn").onclick=refresh;
+async function refresh(){await Promise.all([loadVerifications(),loadProviders()])}
+async function loadVerifications(){
+ const box=$("verificationList");box.textContent="Loading…";
+ try{
+  const rows=await api("/rest/v1/merchant_verification_requests?select=*&status=in.(pending,needs_info)&order=submitted_at.asc");
+  box.innerHTML="";
+  if(!rows.length){box.textContent="No pending shop verifications.";return}
+  for(const r of rows){
+   const m=(await api("/rest/v1/merchants?select=business_name,owner_user_id,phone,email&id=eq."+r.merchant_id))[0]||{};
+   const el=document.createElement("article");el.className="shop";
+   const title=document.createElement("h3");title.textContent=r.legal_business_name||m.business_name||"Shop";el.append(title);
+   const details=document.createElement("div");details.className="meta";
+   details.textContent=[r.business_category,r.contact_name,r.contact_phone,r.address,r.city,r.state,r.pincode,"Registration: "+(r.registration_type||"none"),"Ref: "+(r.registration_reference||"not supplied"),"Status: "+r.status].join(" • ");el.append(details);
+   const note=document.createElement("textarea");note.placeholder="Review note for shopkeeper";note.value=r.review_note||"";el.append(note);
+   const actions=document.createElement("div");actions.className="actions";
+   for(const [label,state,cls] of [["Approve","approved",""],["Need more info","needs_info","secondary"],["Reject","rejected","danger"]]){
+    const b=document.createElement("button");b.textContent=label;b.className=cls;b.onclick=()=>review(r,m,state,note.value,b);actions.append(b)
+   }
+   el.append(actions);box.append(el)
+  }
+ }catch(e){box.textContent="Could not load verification queue: "+e.message}
+}
+async function review(req,merchant,state,note,button){
+ button.disabled=true;
+ try{
+  const now=new Date().toISOString();
+  await api("/rest/v1/merchant_verification_requests?id=eq."+req.id,"PATCH",{status:state,reviewer_id:adminId,review_note:note,reviewed_at:now});
+  const mapped=state==="approved"?"approved":state==="rejected"?"rejected":"needs_info";
+  await api("/rest/v1/merchants?id=eq."+req.merchant_id,"PATCH",{verification_status:mapped,verified_at:state==="approved"?now:null,verified_by:adminId,verification_note:note});
+  $("appMsg").textContent="Shop review saved.";await loadVerifications();
+ }catch(e){button.disabled=false;$("appMsg").textContent="Review failed: "+e.message}
+}
+async function loadProviders(){
+ const box=$("providerList");box.textContent="Loading…";
+ try{
+  const rows=await api("/rest/v1/merchant_provider_connections?select=*&connection_status=eq.pending&order=created_at.asc");
+  box.innerHTML="";
+  if(!rows.length){box.textContent="No provider requests.";return}
+  for(const r of rows){
+   const m=(await api("/rest/v1/merchants?select=business_name&id=eq."+r.merchant_id))[0]||{};
+   const el=document.createElement("article");el.className="shop";
+   const title=document.createElement("h3");title.textContent=(m.business_name||"Shop")+" • "+r.provider_code.toUpperCase();el.append(title);
+   const meta=document.createElement("div");meta.className="meta";meta.textContent="Request only — provider not connected.";el.append(meta);
+   const reject=document.createElement("button");reject.className="danger";reject.textContent="Reject request";reject.onclick=async()=>{reject.disabled=true;try{await api("/rest/v1/merchant_provider_connections?id=eq."+r.id,"PATCH",{connection_status:"rejected"});await loadProviders()}catch(e){reject.disabled=false;$("appMsg").textContent=e.message}};el.append(reject);box.append(el)
+  }
+ }catch(e){box.textContent="Could not load provider requests: "+e.message}
+}
+</script></body></html>
