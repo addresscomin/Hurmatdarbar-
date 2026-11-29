@@ -188,7 +188,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     return@request
                 }
                 request("/functions/v1/platform-accounts", "POST",
-                    JSONObject().put("action", "clear_first_login_flag"), accessToken) { flagCode, _ ->
+                    JSONObject().put("action", "clear_first_login_flag").put("new_password", p1), accessToken) { flagCode, _ ->
                     setBusy(save, false)
                     if (flagCode in 200..299) {
                         toast("Password changed successfully.")
