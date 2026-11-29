@@ -112,6 +112,17 @@ Deno.serve(async (req) => {
     }
 
     if (body.action === "clear_first_login_flag") {
+      const newPassword = String(body.new_password ?? "");
+      if (newPassword.length < 10 || !authData.user.email) {
+        return reply({ error: "The new password must be at least 10 characters" }, 400);
+      }
+      const { data: passwordCheck, error: passwordError } = await userClient.auth.signInWithPassword({
+        email: authData.user.email,
+        password: newPassword,
+      });
+      if (passwordError || passwordCheck.user?.id !== authData.user.id) {
+        return reply({ error: "Could not verify the newly changed password" }, 400);
+      }
       const { data: current, error: readError } = await admin.auth.admin.getUserById(authData.user.id);
       if (readError || !current.user) return reply({ error: "Could not verify account" }, 400);
       if (current.user.app_metadata?.must_change_password !== true) {
