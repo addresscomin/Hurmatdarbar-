@@ -142,7 +142,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             .putString("pending_email", e)
                             .apply()
                         val appMeta = obj.optJSONObject("user")?.optJSONObject("app_metadata")
-                        if (appMeta?.optBoolean("must_change_password", false) == true) {
+                        val accountState = appMeta?.optString("account_status", "active") ?: "active"
+                        if (accountState != "active") {
+                            signOut()
+                            toast("This shopkeeper account is suspended or closed. Contact platform support.")
+                        } else if (appMeta?.optBoolean("must_change_password", false) == true) {
                             showForcedPasswordChange()
                         } else {
                             loadMerchant()
