@@ -353,6 +353,46 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun saveSoundboxPreference(field: String, value: Any) {
+        val mid = merchantId ?: return
+        val payload = JSONObject().put(field, value)
+        request("/rest/v1/soundbox_preferences?merchant_id=eq.$mid", "PATCH", payload, accessToken) { code, _ ->
+            if (code !in 200..299) toast("Could not save soundbox setting.")
+        }
+    }
+
+    private fun loadSoundboxPreferences(
+        enabled: CheckBox,
+        amount: CheckBox,
+        payer: CheckBox,
+        repeat: CheckBox,
+        language: TextView
+    ) {
+        val mid = merchantId ?: return
+        request("/rest/v1/soundbox_preferences?select=enabled,voice_language,announce_amount,announce_payer,repeat_announcement&merchant_id=eq.$mid&limit=1", "GET", null, accessToken) { code, body ->
+            if (code !in 200..299) return@request
+            val rows = JSONArray(body)
+            if (rows.length() == 0) return@request
+            val row = rows.getJSONObject(0)
+            val voice = row.optString("voice_language", "hi-IN")
+            enabled.isChecked = row.optBoolean("enabled", true)
+            amount.isChecked = row.optBoolean("announce_amount", true)
+            payer.isChecked = row.optBoolean("announce_payer", false)
+            repeat.isChecked = row.optBoolean("repeat_announcement", false)
+            language.text = if (voice == "en-IN") "Voice language: English" else "Voice language: Hindi"
+            enabled.setOnCheckedChangeListener { _, checked -> saveSoundboxPreference("enabled", checked) }
+            amount.setOnCheckedChangeListener { _, checked -> saveSoundboxPreference("announce_amount", checked) }
+            payer.setOnCheckedChangeListener { _, checked -> saveSoundboxPreference("announce_payer", checked) }
+            repeat.setOnCheckedChangeListener { _, checked -> saveSoundboxPreference("repeat_announcement", checked) }
+            language.setOnClickListener {
+                val next = if (language.text.toString().contains("Hindi")) "en-IN" else "hi-IN"
+                saveSoundboxPreference("voice_language", next)
+                language.text = if (next == "en-IN") "Voice language: English" else "Voice language: Hindi"
+                tts?.language = Locale(if (next == "en-IN") "en" else "hi", "IN")
+            }
+        }
+    }
+
     private fun showDashboard() {
         baseScreen("Good to see you.", merchantName.ifBlank { "Merchant dashboard" })
         val hero = card()
@@ -410,6 +450,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val test = actionButton("Test speaker")
         sound.addView(test)
         test.setOnClickListener { tts?.speak("ZM PayBox speaker test. This is not a payment confirmation.", TextToSpeech.QUEUE_FLUSH, null, "paybox-test") }
+        val announceEnabled = CheckBox(this).apply { text = "Enable soundbox announcements"; setTextColor(ink) }
+        val announceAmount = CheckBox(this).apply { text = "Speak payment amount"; setTextColor(ink) }
+        val announcePayer = CheckBox(this).apply { text = "Speak payer name when available"; setTextColor(ink) }
+        val repeatAnnouncement = CheckBox(this).apply { text = "Repeat announcement"; setTextColor(ink) }
+        val language = textButton("Voice language: Hindi")
+        sound.addView(announceEnabled)
+        sound.addView(announceAmount)
+        sound.addView(announcePayer)
+        sound.addView(repeatAnnouncement)
+        sound.addView(language)
+        loadSoundboxPreferences(announceEnabled, announceAmount, announcePayer, repeatAnnouncement, language)
         val settings = textButton("Open Android app settings")
         sound.addView(settings)
         settings.setOnClickListener { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
