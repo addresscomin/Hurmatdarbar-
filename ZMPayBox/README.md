@@ -1,33 +1,60 @@
 # ZM PayBox
 
-Android merchant app foundation for a UPI payment soundbox workflow.
+**ZM PayBox is a multi-shopkeeper merchant SaaS product**, not a single-shop personal payment app. Each shopkeeper registers a separate account and shop profile. Shop verification, provider connection requests, QR settings, payment records and soundbox preferences are scoped to that shop.
 
-## Current implementation (v0.2.0)
-- Supabase email/password sign-up and sign-in.
-- Merchant onboarding saved to the dedicated ZM PayBox Supabase project.
-- Merchant dashboard and server-backed recent verified-transaction list.
-- Speaker test using Android TextToSpeech (explicitly labelled as a test, never as a payment).
+## Shopkeeper app
+- Supabase email/password sign-up and sign-in, with refresh-token renewal.
+- One independent merchant profile per registered shopkeeper account.
+- Shop verification submission and status tracking.
+- Per-shop payment-provider connection request (Razorpay, Cashfree, PhonePe, Paytm).
+- Merchant profile editing and UPI QR generation.
+- Shop-scoped verified transaction history and soundbox preferences.
 - No simulated payment records and no client-side ability to mark a payment verified.
-- Publishable Supabase key only; no service-role key or payment-provider secret is embedded in the APK.
+
+## Platform admin
+Admin console: [admin/index.html](admin/index.html)
+
+The console is intended for authorised platform administrators. It provides:
+- Pending shop verification queue with approve / reject / request-more-info actions.
+- Provider connection request queue. The console cannot mark a provider connected; only a verified provider onboarding callback/backend process may do that.
+- Admin access is protected by Supabase RLS and the `platform_admins` table.
+
+### Bootstrap the first platform admin
+1. Have the eligible adult business owner create and verify their own admin login account.
+2. In Supabase SQL Editor, run the following after replacing the email with that account's email:
+
+```sql
+insert into public.platform_admins(user_id)
+select id from auth.users where lower(email) = lower('ADMIN_EMAIL_HERE')
+on conflict (user_id) do nothing;
+```
+
+Do not grant admin access to shopkeeper accounts. Never put a service-role key in the admin HTML or Android app.
 
 ## Supabase
 Project ref: `mijtttzxhguxyjaulekd` (Mumbai region).
 
-Tables: `merchants`, `merchant_members`, `soundbox_devices`, `payment_transactions`, `soundbox_preferences`.
-All application tables have RLS enabled. Merchant creation is performed through the authenticated `create_merchant_account` RPC. Payment transaction writes are intentionally reserved for trusted server-side provider integration.
+Core tables: `merchants`, `merchant_members`, `soundbox_devices`, `payment_transactions`, `soundbox_preferences`.
 
-If email confirmation is enabled, users must verify their email and then sign in before completing merchant onboarding. Configure a production SMTP provider in Supabase Auth before public launch.
+SaaS tables: `platform_admins`, `merchant_verification_requests`, `merchant_provider_connections`, `merchant_subscriptions`.
+
+RLS isolates each shopkeeper's records. Shop owners cannot self-approve verification or change admin-controlled account status. Payment transaction writes remain reserved for trusted server-side provider integration.
+
+## Payment-provider connection
+The app currently records a shopkeeper's request to connect a provider. It does **not** collect API secrets or mark a provider connected. A production integration must use an authorised provider's supported merchant onboarding / connected-account flow, or another approved provider model, and store credentials only in a secure server-side secret store.
+
+Provider account approval and contracts must be completed by an eligible adult business owner. A merchant's static UPI QR only starts a payment flow; it does not prove money arrived. Never trust screenshots, SMS, or another UPI app's notification as payment confirmation.
+
+Only a provider-verified final payment event may be written to `payment_transactions` or trigger a soundbox announcement. Verify webhook signatures, merchant mapping, amount, currency, final status and idempotency on the server. Payer name/VPA may not be supplied by the provider.
 
 ## Build
-Open the `ZMPayBox` folder in Android Studio with JDK 17, or run `gradle assembleDebug` using Gradle 8.9. The debug APK is generated at `app/build/outputs/apk/debug/app-debug.apk`.
+Open the `ZMPayBox` folder in Android Studio with JDK 17, or use the GitHub Actions workflow at `.github/workflows/zmpaybox-android.yml`. The debug APK is for testing, not a production release.
 
-## Important production blocker: payment provider
-**Live UPI payment verification is not connected yet.** A QR code or a customer's payment screenshot/notification is not proof of settlement. Before live announcements, onboard an authorised payment gateway/acquirer and implement its signed webhook or trusted transaction API on a server. Verify signatures, merchant mapping, amount, currency, event idempotency and final payment status server-side. Only that trusted backend may insert/update `payment_transactions` as verified.
+## Remaining production work
+- Provider-specific OAuth/connected-merchant onboarding and server-side credential vault.
+- Signed webhook verification and sandbox/live payment tests.
+- Firebase Cloud Messaging project/configuration and secure background delivery.
+- Admin production hosting, audit log, business document upload to a private bucket (only if needed), subscription billing and release QA.
+- End-to-end verification with an eligible adult-owned merchant/provider account.
 
-Payer name/VPA may not be supplied by the provider; show only fields legitimately returned by the provider. Do not scrape other UPI apps, read SMS as proof, or announce unverified payments.
-
-## Roadmap
-1. Merchant authentication, onboarding and dashboard (implemented foundation).
-2. Background foreground-service announcements for backend-verified events.
-3. Provider sandbox integration and signed webhook verification.
-4. End-to-end testing, device reliability, security review and release build.
+Do not describe ZM PayBox as a live payment soundbox until provider verification and device delivery have passed end-to-end tests.
