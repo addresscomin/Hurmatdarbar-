@@ -151,7 +151,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     if (token.isNotBlank() && uid.isNotBlank()) {
                         accessToken = token
                         userId = uid
-                        prefs.edit().putString("access_token", token).putString("user_id", uid).apply()
+                        prefs.edit()
+                            .putString("access_token", token)
+                            .putString("refresh_token", obj.optString("refresh_token").takeIf { it.isNotBlank() })
+                            .putString("user_id", uid)
+                            .apply()
                         if (signupNow) {
                             createMerchant(business.text.toString().trim(), phone.text.toString().trim(), e)
                         } else {
@@ -220,7 +224,37 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun loadMerchant() {
+    private fun refreshSession(done: (Boolean) -> Unit) {
+        val refreshToken = prefs.getString("refresh_token", null)
+        if (refreshToken.isNullOrBlank()) {
+            done(false)
+            return
+        }
+        val payload = JSONObject().put("refresh_token", refreshToken)
+        request("/auth/v1/token?grant_type=refresh_token", "POST", payload, null) { code, body ->
+            if (code in 200..299) {
+                try {
+                    val obj = JSONObject(body)
+                    val newAccess = obj.optString("access_token")
+                    val newRefresh = obj.optString("refresh_token", refreshToken)
+                    val newUserId = obj.optJSONObject("user")?.optString("id").orEmpty()
+                    if (newAccess.isNotBlank()) {
+                        accessToken = newAccess
+                        if (newUserId.isNotBlank()) userId = newUserId
+                        prefs.edit()
+                            .putString("access_token", newAccess)
+                            .putString("refresh_token", newRefresh)
+                            .apply()
+                        done(true)
+                    } else done(false)
+                } catch (_: Exception) {
+                    done(false)
+                }
+            } else done(false)
+        }
+    }
+
+    private fun loadMerchant(retriedAfterRefresh: Boolean = false) {
         val uid = userId ?: run { showAuth(); return }
         request("/rest/v1/merchants?select=id,business_name,city,upi_id,onboarding_status&owner_user_id=eq.$uid&limit=1",
             "GET", null, accessToken) { code, body ->
@@ -240,8 +274,20 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     createMerchant(pendingName.ifBlank { "My Business" }, pendingPhone, pendingEmail)
                 }
             } else {
-                if (code == 401) signOut()
-                else toast(errorMessage(body, "Unable to load merchant profile"))
+                if (code == 401 && !retriedAfterRefresh) {
+                    refreshSession { refreshed ->
+                        if (refreshed) loadMerchant(retriedAfterRefresh = true)
+                        else {
+                            toast("Session expired. Please sign in again.")
+                            signOut()
+                        }
+                    }
+                } else if (code == 401) {
+                    toast("Session expired. Please sign in again.")
+                    signOut()
+                } else {
+                    toast(errorMessage(body, "Unable to load merchant profile"))
+                }
             }
         }
     }
