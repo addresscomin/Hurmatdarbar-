@@ -1,4 +1,4 @@
-name: ZM PayBox Android Demo Build
+name: ZM PayBox Android Build
 
 on:
   push:
@@ -33,6 +33,6 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: zm-paybox-demo-apk
+          name: zm-paybox-android-apk
           path: ZMPayBox/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
