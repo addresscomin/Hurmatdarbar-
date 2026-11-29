@@ -1,0 +1,94 @@
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+const reply = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { ...cors, "Content-Type": "application/json" },
+  });
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  if (req.method !== "POST") return reply({ error: "Method not allowed" }, 405);
+
+  const url = Deno.env.get("SUPABASE_URL");
+  const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!url || !anonKey || !serviceKey) return reply({ error: "Server auth is not configured" }, 500);
+
+  const bearer = req.headers.get("Authorization") ?? "";
+  const token = bearer.startsWith("Bearer ") ? bearer.slice(7) : "";
+  if (!token) return reply({ error: "Sign in required" }, 401);
+
+  const userClient = createClient(url, anonKey, {
+    global: { headers: { Authorization: `Bearer ${token}` } },
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const { data: authData, error: authError } = await userClient.auth.getUser(token);
+  if (authError || !authData.user) return reply({ error: "Invalid session" }, 401);
+
+  const admin = createClient(url, serviceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  try {
+    const body = await req.json();
+    if (body.action === "create_shopkeeper") {
+      const { data: adminRow, error: adminError } = await admin
+        .from("platform_admins")
+        .select("user_id")
+        .eq("user_id", authData.user.id)
+        .maybeSingle();
+      if (adminError || !adminRow) return reply({ error: "Platform administrator access required" }, 403);
+
+      const email = String(body.email ?? "").trim().toLowerCase();
+      const displayName = String(body.display_name ?? "").trim();
+      if (!email.includes("@") || displayName.length < 2) {
+        return reply({ error: "Valid email and shopkeeper name are required" }, 400);
+      }
+
+      const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$";
+      const random = new Uint8Array(18);
+      crypto.getRandomValues(random);
+      const temporaryPassword = Array.from(random, (n) => alphabet[n % alphabet.length]).join("") + "aA7!";
+      const { data, error } = await admin.auth.admin.createUser({
+        email,
+        password: temporaryPassword,
+        email_confirm: true,
+        user_metadata: { display_name: displayName },
+        app_metadata: { account_type: "shopkeeper", must_change_password: true },
+      });
+      if (error || !data.user) return reply({ error: error?.message ?? "Could not create account" }, 400);
+
+      return reply({
+        user_id: data.user.id,
+        email: data.user.email,
+        temporary_password: temporaryPassword,
+        must_change_password: true,
+        message: "Account created. Give this temporary password to the shopkeeper once; it is not stored or shown again.",
+      }, 201);
+    }
+
+    if (body.action === "clear_first_login_flag") {
+      const { data: current, error: readError } = await admin.auth.admin.getUserById(authData.user.id);
+      if (readError || !current.user) return reply({ error: "Could not verify account" }, 400);
+      if (current.user.app_metadata?.must_change_password !== true) {
+        return reply({ ok: true, message: "No password-change flag is pending" });
+      }
+      const { error } = await admin.auth.admin.updateUserById(authData.user.id, {
+        app_metadata: { ...current.user.app_metadata, must_change_password: false },
+      });
+      if (error) return reply({ error: "Password updated, but account flag could not be cleared" }, 500);
+      return reply({ ok: true });
+    }
+
+    return reply({ error: "Unknown action" }, 400);
+  } catch (_error) {
+    return reply({ error: "Invalid request" }, 400);
+  }
+});
