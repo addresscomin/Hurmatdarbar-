@@ -64,6 +64,17 @@ Deno.serve(async (req) => {
         app_metadata: { account_type: "shopkeeper", must_change_password: true },
       });
       if (error || !data.user) return reply({ error: error?.message ?? "Could not create account" }, 400);
+      const { error: ledgerError } = await admin.from("platform_issued_accounts").insert({
+        user_id: data.user.id,
+        email,
+        display_name: displayName,
+        created_by: authData.user.id,
+        account_status: "active",
+      });
+      if (ledgerError) {
+        await admin.auth.admin.deleteUser(data.user.id);
+        return reply({ error: "Account ledger could not be created; user creation was rolled back" }, 500);
+      }
 
       return reply({
         user_id: data.user.id,
@@ -72,6 +83,32 @@ Deno.serve(async (req) => {
         must_change_password: true,
         message: "Account created. Give this temporary password to the shopkeeper once; it is not stored or shown again.",
       }, 201);
+    }
+
+    if (body.action === "set_shopkeeper_status") {
+      const { data: adminRow, error: adminError } = await admin
+        .from("platform_admins")
+        .select("user_id")
+        .eq("user_id", authData.user.id)
+        .maybeSingle();
+      if (adminError || !adminRow) return reply({ error: "Platform administrator access required" }, 403);
+      const userId = String(body.user_id ?? "");
+      const nextStatus = String(body.status ?? "");
+      if (!userId || !["active", "suspended", "closed"].includes(nextStatus)) {
+        return reply({ error: "Valid user ID and account status are required" }, 400);
+      }
+      const { data: targetUser, error: targetError } = await admin.auth.admin.getUserById(userId);
+      if (targetError || !targetUser.user) return reply({ error: "Shopkeeper account not found" }, 404);
+      const { error: authUpdateError } = await admin.auth.admin.updateUserById(userId, {
+        app_metadata: { ...targetUser.user.app_metadata, account_status: nextStatus },
+        ban_duration: nextStatus === "active" ? "none" : "876000h",
+      });
+      if (authUpdateError) return reply({ error: authUpdateError.message }, 400);
+      const { error: ledgerUpdateError } = await admin.from("platform_issued_accounts")
+        .update({ account_status: nextStatus, updated_at: new Date().toISOString() })
+        .eq("user_id", userId);
+      if (ledgerUpdateError) return reply({ error: "Auth access changed but account ledger update failed" }, 500);
+      return reply({ ok: true, user_id: userId, account_status: nextStatus });
     }
 
     if (body.action === "clear_first_login_flag") {
