@@ -414,6 +414,29 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         content.addView(profile)
         content.addView(space(12))
 
+        val verification = card()
+        verification.addView(label("Shop verification", 18, ink, true))
+        val verificationStatus = label("Checking verification status…", 14, muted, false)
+        verification.addView(verificationStatus)
+        val verifyButton = actionButton("Submit shop for verification")
+        verification.addView(verifyButton)
+        verifyButton.setOnClickListener { showVerificationForm() }
+        content.addView(verification)
+        loadVerificationStatus(verificationStatus, verifyButton)
+        content.addView(space(12))
+
+        val providerCard = card()
+        providerCard.addView(label("Payment provider setup", 18, ink, true))
+        providerCard.addView(note("Each shop connects its own authorised provider account. Never enter provider passwords, API secrets or UPI PINs in this app."))
+        val providerStatus = label("No provider connection request yet.", 13, muted, false)
+        providerCard.addView(providerStatus)
+        val connectProvider = actionButton("Request provider connection")
+        providerCard.addView(connectProvider)
+        connectProvider.setOnClickListener { requestProviderConnection() }
+        content.addView(providerCard)
+        loadProviderConnection(providerStatus)
+        content.addView(space(12))
+
         val qrCard = card()
         qrCard.addView(label("Your shop QR", 18, ink, true))
         if (merchantUpi.isNotBlank() && merchantUpi.contains("@")) {
@@ -482,6 +505,137 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         logout.setOnClickListener { signOut() }
         content.addView(space(12))
         content.addView(note("No demo payments are added. Customer payments are not confirmed from SMS or screenshots. Connect an authorised payment provider before using this as a live payment soundbox."))
+    }
+
+    private fun loadVerificationStatus(target: TextView, button: Button) {
+        val mid = merchantId ?: return
+        request("/rest/v1/merchant_verification_requests?select=status,review_note,submitted_at&merchant_id=eq.$mid&order=submitted_at.desc&limit=1", "GET", null, accessToken) { code, body ->
+            if (code !in 200..299) {
+                target.text = "Verification status unavailable. Please refresh."
+                return@request
+            }
+            val rows = JSONArray(body)
+            if (rows.length() == 0) {
+                target.text = "Not submitted. Submit your shop details for review."
+                button.isEnabled = true
+            } else {
+                val row = rows.getJSONObject(0)
+                val state = row.optString("status", "pending")
+                target.text = "Status: ${state.replace('_', ' ').uppercase(Locale.getDefault())}" +
+                    row.optString("review_note").takeIf { it.isNotBlank() }?.let { "\\nAdmin note: $it" }.orEmpty()
+                button.isEnabled = state != "pending"
+                button.text = if (state == "pending") "Verification under review" else "Submit / update verification"
+            }
+        }
+    }
+
+    private fun showVerificationForm() {
+        val mid = merchantId ?: return
+        request("/rest/v1/merchants?select=business_name,contact_name,phone,address,city,state,pincode,business_type,email&id=eq.$mid", "GET", null, accessToken) { code, body ->
+            if (code !in 200..299 || JSONArray(body).length() == 0) {
+                toast("Could not load shop details.")
+                return@request
+            }
+            val shop = JSONArray(body).getJSONObject(0)
+            baseScreen("Verify your shop", "Submit accurate business details for platform review.")
+            val panel = card()
+            val legalName = field("Legal / shop name", false).apply { setText(shop.optString("business_name")) }
+            val contact = field("Owner / contact person", false).apply { setText(shop.optString("contact_name")) }
+            val phone = field("Contact mobile number", false).apply { setText(shop.optString("phone")) }
+            val category = field("Business category", false).apply { setText(shop.optString("business_type")) }
+            val address = field("Full shop address", false).apply { setText(shop.optString("address")) }
+            val city = field("City / town", false).apply { setText(shop.optString("city")) }
+            val state = field("State", false).apply { setText(shop.optString("state")) }
+            val pin = field("PIN code", false).apply { setText(shop.optString("pincode")) }
+            val registration = Spinner(this).apply {
+                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                    listOf("No registration document", "GSTIN", "Udyam", "Shop licence", "Other business registration"))
+            }
+            val registrationRef = field("Registration number (optional)", false)
+            panel.addView(label("Shop details", 18, ink, true))
+            listOf(legalName, contact, phone, category, address, city, state, pin).forEach { panel.addView(it) }
+            panel.addView(label("Business registration type", 13, muted, true))
+            panel.addView(registration)
+            panel.addView(registrationRef)
+            panel.addView(note("Do not submit Aadhaar numbers, bank passwords, UPI PINs or payment-provider secrets here. Only provide business details you are authorised to share."))
+            val submit = actionButton("Submit for verification")
+            panel.addView(submit)
+            content.addView(panel)
+            submit.setOnClickListener {
+                val required = listOf(legalName, contact, phone, category, address, city, state, pin)
+                if (required.any { it.text.toString().trim().isBlank() }) {
+                    toast("Please complete all required shop details.")
+                    return@setOnClickListener
+                }
+                val registrationType = when (registration.selectedItemPosition) {
+                    1 -> "gstin"
+                    2 -> "udyam"
+                    3 -> "shop_license"
+                    4 -> "other"
+                    else -> "none"
+                }
+                val payload = JSONObject()
+                    .put("merchant_id", mid)
+                    .put("submitted_by", userId)
+                    .put("legal_business_name", legalName.text.toString().trim())
+                    .put("contact_name", contact.text.toString().trim())
+                    .put("contact_phone", phone.text.toString().trim())
+                    .put("business_category", category.text.toString().trim())
+                    .put("address", address.text.toString().trim())
+                    .put("city", city.text.toString().trim())
+                    .put("state", state.text.toString().trim())
+                    .put("pincode", pin.text.toString().trim())
+                    .put("registration_type", registrationType)
+                    .put("registration_reference", registrationRef.text.toString().trim().ifBlank { JSONObject.NULL })
+                    .put("status", "pending")
+                setBusy(submit, true)
+                request("/rest/v1/merchant_verification_requests", "POST", payload, accessToken) { saveCode, saveBody ->
+                    setBusy(submit, false)
+                    if (saveCode in 200..299) {
+                        toast("Shop verification submitted. Our team will review it.")
+                        showDashboard()
+                    } else {
+                        toast(errorMessage(saveBody, "Could not submit verification. Check if a request is already pending."))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun loadProviderConnection(target: TextView) {
+        val mid = merchantId ?: return
+        request("/rest/v1/merchant_provider_connections?select=provider_code,connection_status&merchant_id=eq.$mid&order=created_at.desc&limit=1", "GET", null, accessToken) { code, body ->
+            if (code !in 200..299) return@request
+            val rows = JSONArray(body)
+            if (rows.length() > 0) {
+                val row = rows.getJSONObject(0)
+                target.text = "${row.optString("provider_code").uppercase(Locale.getDefault())}: ${row.optString("connection_status").replace('_', ' ')}"
+            }
+        }
+    }
+
+    private fun requestProviderConnection() {
+        val mid = merchantId ?: return
+        val providers = arrayOf("Razorpay", "Cashfree", "PhonePe", "Paytm")
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Choose payment provider")
+            .setItems(providers) { _, which ->
+                val code = providers[which].lowercase(Locale.getDefault())
+                val payload = JSONObject()
+                    .put("merchant_id", mid)
+                    .put("provider_code", code)
+                    .put("connection_status", "pending")
+                request("/rest/v1/merchant_provider_connections", "POST", payload, accessToken) { saveCode, saveBody ->
+                    if (saveCode in 200..299) {
+                        toast("Connection request saved. Provider authorisation is not active yet.")
+                        showDashboard()
+                    } else {
+                        toast(errorMessage(saveBody, "Could not save provider request."))
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun loadTransactions(target: LinearLayout) {
