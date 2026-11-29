@@ -14,6 +14,11 @@ import android.net.Uri
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.widget.*
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import java.net.URLEncoder
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -31,6 +36,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var userId: String? = null
     private var merchantId: String? = null
     private var merchantName = ""
+    private var merchantUpi = ""
     private var tts: TextToSpeech? = null
     private lateinit var root: LinearLayout
     private lateinit var content: LinearLayout
@@ -204,6 +210,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     val id = body.trim().trim('"')
                     merchantId = id
                     merchantName = name
+                    merchantUpi = upi.text.toString().trim()
                     prefs.edit().putString("merchant_id", id).putString("merchant_name", name).apply()
                     showDashboard()
                 } else {
@@ -222,6 +229,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 if (arr.length() > 0) {
                     val m = arr.getJSONObject(0)
                     merchantId = m.optString("id")
+                    merchantUpi = m.optString("upi_id", "")
                     merchantName = m.optString("business_name", "My business")
                     prefs.edit().putString("merchant_id", merchantId).putString("merchant_name", merchantName).apply()
                     showDashboard()
@@ -254,6 +262,37 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         profile.addView(label("Merchant ID: ${merchantId ?: "—"}", 11, muted, false))
         profile.addView(label("Account status: Submitted for review", 13, muted, false))
         content.addView(profile)
+        content.addView(space(12))
+
+        val qrCard = card()
+        qrCard.addView(label("Your shop QR", 18, ink, true))
+        if (merchantUpi.isNotBlank() && merchantUpi.contains("@")) {
+            qrCard.addView(label("Customers can scan this static UPI QR in their UPI app.", 13, muted, false))
+            try {
+                val payload = "upi://pay?pa=" + URLEncoder.encode(merchantUpi, "UTF-8") +
+                    "&pn=" + URLEncoder.encode(merchantName, "UTF-8") + "&cu=INR"
+                val hints = mapOf(EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M)
+                val matrix = QRCodeWriter().encode(payload, BarcodeFormat.QR_CODE, 640, 640, hints)
+                val pixels = IntArray(640 * 640)
+                for (y in 0 until 640) for (x in 0 until 640) {
+                    pixels[y * 640 + x] = if (matrix[x, y]) Color.BLACK else Color.WHITE
+                }
+                val bitmap = android.graphics.Bitmap.createBitmap(640, 640, android.graphics.Bitmap.Config.ARGB_8888)
+                bitmap.setPixels(pixels, 0, 640, 0, 0, 640, 640)
+                qrCard.addView(ImageView(this).apply {
+                    setImageBitmap(bitmap)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    layoutParams = LinearLayout.LayoutParams(-1, dp(250))
+                })
+                qrCard.addView(label("UPI ID: $merchantUpi", 13, ink, true))
+            } catch (_: Exception) {
+                qrCard.addView(label("QR could not be generated. Check your UPI ID.", 13, muted, false))
+            }
+        } else {
+            qrCard.addView(label("Add a valid merchant UPI ID during onboarding to display your static QR.", 13, muted, false))
+        }
+        qrCard.addView(note("Static QR only. A successful scan or payment is not verified by ZM PayBox."))
+        content.addView(qrCard)
         content.addView(space(12))
         val sound = card()
         sound.addView(label("Soundbox settings", 18, ink, true))
@@ -339,7 +378,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun signOut() {
         prefs.edit().clear().apply()
-        accessToken = null; userId = null; merchantId = null; merchantName = ""
+        accessToken = null; userId = null; merchantId = null; merchantName = ""; merchantUpi = ""
         isSignup = false
         showAuth()
     }
