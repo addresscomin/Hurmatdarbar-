@@ -37,6 +37,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var merchantId: String? = null
     private var merchantName = ""
     private var merchantUpi = ""
+    private var merchantStatus = "submitted"
     private var tts: TextToSpeech? = null
     private lateinit var root: LinearLayout
     private lateinit var content: LinearLayout
@@ -256,7 +257,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun loadMerchant(retriedAfterRefresh: Boolean = false) {
         val uid = userId ?: run { showAuth(); return }
-        request("/rest/v1/merchants?select=id,business_name,city,upi_id,onboarding_status&owner_user_id=eq.$uid&limit=1",
+        request("/rest/v1/merchants?select=id,business_name,city,upi_id,onboarding_status,phone,address,state,pincode,business_type&owner_user_id=eq.$uid&limit=1",
             "GET", null, accessToken) { code, body ->
             if (code in 200..299) {
                 val arr = JSONArray(body)
@@ -264,6 +265,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     val m = arr.getJSONObject(0)
                     merchantId = m.optString("id")
                     merchantUpi = m.optString("upi_id", "")
+                    merchantStatus = m.optString("onboarding_status", "submitted")
                     merchantName = m.optString("business_name", "My business")
                     prefs.edit().putString("merchant_id", merchantId).putString("merchant_name", merchantName).apply()
                     showDashboard()
@@ -292,6 +294,65 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun showEditProfile() {
+        val mid = merchantId ?: return
+        request("/rest/v1/merchants?select=business_name,business_type,phone,address,city,state,pincode,upi_id&id=eq.$mid", "GET", null, accessToken) { code, body ->
+            if (code !in 200..299) {
+                toast("Could not open business profile.")
+                return@request
+            }
+            val arr = JSONArray(body)
+            if (arr.length() == 0) {
+                toast("Merchant profile not found.")
+                return@request
+            }
+            val current = arr.getJSONObject(0)
+            baseScreen("Business profile", "Keep your shop details and QR destination up to date.")
+            val panel = card()
+            val name = field("Business name", false).apply { setText(current.optString("business_name")) }
+            val type = field("Business type", false).apply { setText(current.optString("business_type")) }
+            val phone = field("Mobile number", false).apply { setText(current.optString("phone")) }
+            val address = field("Shop address", false).apply { setText(current.optString("address")) }
+            val city = field("City", false).apply { setText(current.optString("city")) }
+            val state = field("State", false).apply { setText(current.optString("state")) }
+            val pin = field("PIN code", false).apply { setText(current.optString("pincode")) }
+            val upi = field("Merchant UPI ID", false).apply { setText(current.optString("upi_id")) }
+            panel.addView(label("Edit details", 18, ink, true))
+            listOf(name, type, phone, address, city, state, pin, upi).forEach { panel.addView(it) }
+            val save = actionButton("Save changes")
+            panel.addView(save)
+            content.addView(panel)
+            save.setOnClickListener {
+                if (name.text.toString().trim().length < 2) {
+                    toast("Business name must contain at least 2 characters.")
+                    return@setOnClickListener
+                }
+                val data = JSONObject()
+                    .put("business_name", name.text.toString().trim())
+                    .put("business_type", type.text.toString().trim().ifBlank { "other" })
+                    .put("phone", phone.text.toString().trim())
+                    .put("address", address.text.toString().trim())
+                    .put("city", city.text.toString().trim())
+                    .put("state", state.text.toString().trim())
+                    .put("pincode", pin.text.toString().trim())
+                    .put("upi_id", upi.text.toString().trim())
+                setBusy(save, true)
+                request("/rest/v1/merchants?id=eq.$mid", "PATCH", data, accessToken) { updateCode, _ ->
+                    setBusy(save, false)
+                    if (updateCode in 200..299) {
+                        merchantName = name.text.toString().trim()
+                        merchantUpi = upi.text.toString().trim()
+                        prefs.edit().putString("merchant_name", merchantName).apply()
+                        toast("Business profile updated.")
+                        loadMerchant()
+                    } else {
+                        toast("Profile update failed. Please retry.")
+                    }
+                }
+            }
+        }
+    }
+
     private fun showDashboard() {
         baseScreen("Good to see you.", merchantName.ifBlank { "Merchant dashboard" })
         val hero = card()
@@ -306,7 +367,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         profile.addView(label("Merchant profile", 18, ink, true))
         profile.addView(label(merchantName, 16, ink, true))
         profile.addView(label("Merchant ID: ${merchantId ?: "—"}", 11, muted, false))
-        profile.addView(label("Account status: Submitted for review", 13, muted, false))
+        profile.addView(label("Account status: ${merchantStatus.replace('_', ' ').uppercase(Locale.getDefault())}", 13, muted, false))
+        val editProfile = textButton("Edit business profile")
+        profile.addView(editProfile)
+        editProfile.setOnClickListener { showEditProfile() }
         content.addView(profile)
         content.addView(space(12))
 
