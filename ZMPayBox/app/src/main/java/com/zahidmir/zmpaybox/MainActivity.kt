@@ -128,6 +128,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
             setBusy(submit, true)
             val signupNow = isSignup
+            if (signupNow) {
+                prefs.edit().putString("pending_business_name", business.text.toString().trim())
+                    .putString("pending_phone", phone.text.toString().trim())
+                    .putString("pending_email", e).apply()
+            }
             val payload = JSONObject().put("email", e).put("password", p)
             request(if (signupNow) "/auth/v1/signup" else "/auth/v1/token?grant_type=password",
                 "POST", payload, null) { code, body ->
@@ -221,8 +226,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     prefs.edit().putString("merchant_id", merchantId).putString("merchant_name", merchantName).apply()
                     showDashboard()
                 } else {
-                    showAuth()
-                    toast("Please sign in again or complete merchant registration.")
+                    val pendingName = prefs.getString("pending_business_name", "My Business") ?: "My Business"
+                    val pendingPhone = prefs.getString("pending_phone", "") ?: ""
+                    val pendingEmail = prefs.getString("pending_email", "") ?: ""
+                    createMerchant(pendingName.ifBlank { "My Business" }, pendingPhone, pendingEmail)
                 }
             } else {
                 if (code == 401) signOut()
