@@ -2,93 +2,395 @@ package com.zahidmir.zmpaybox
 
 import android.app.Activity
 import android.os.Bundle
-import android.speech.tts.TextToSpeech
-import android.content.Intent
-import android.provider.Settings
-import android.widget.*
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.View
+import android.view.inputmethod.InputMethodManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import android.speech.tts.TextToSpeech
+import android.widget.*
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.io.OutputStreamWriter
 import java.util.Locale
+import java.util.concurrent.Executors
 
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
+    private val apiUrl = "https://mijtttzxhguxyjaulekd.supabase.co"
+    private val apiKey = "sb_publishable_gPbrRyq7UkIXxqV_jYXK4g_XiXqMpyQ"
+    private val prefs by lazy { getSharedPreferences("paybox_session", Context.MODE_PRIVATE) }
+    private val io = Executors.newSingleThreadExecutor()
+    private var accessToken: String? = null
+    private var userId: String? = null
+    private var merchantId: String? = null
+    private var merchantName = ""
     private var tts: TextToSpeech? = null
-    private lateinit var historyBox: LinearLayout
-    private lateinit var statusText: TextView
-    private var demoCount = 0
+    private lateinit var root: LinearLayout
+    private lateinit var content: LinearLayout
+    private lateinit var status: TextView
+    private var isSignup = false
+
+    private val ink = Color.rgb(19, 39, 34)
+    private val green = Color.rgb(15, 139, 91)
+    private val muted = Color.rgb(105, 119, 113)
+    private val paper = Color.rgb(246, 248, 247)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         tts = TextToSpeech(this, this)
-        render()
+        accessToken = prefs.getString("access_token", null)
+        userId = prefs.getString("user_id", null)
+        merchantId = prefs.getString("merchant_id", null)
+        merchantName = prefs.getString("merchant_name", "") ?: ""
+        if (!accessToken.isNullOrBlank() && !userId.isNullOrBlank()) {
+            loadMerchant()
+        } else {
+            showAuth()
+        }
     }
 
-    override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) {
+    override fun onInit(result: Int) {
+        if (result == TextToSpeech.SUCCESS) {
             tts?.language = Locale("en", "IN")
             tts?.setSpeechRate(0.92f)
         }
     }
 
-    private fun render() {
-        val root = LinearLayout(this).apply {
+    private fun baseScreen(title: String, subtitle: String) {
+        root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(36, 36, 36, 28)
-            setBackgroundColor(Color.rgb(245, 247, 248))
+            setBackgroundColor(paper)
+            setPadding(dp(22), dp(18), dp(22), dp(16))
         }
+        val header = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        header.addView(label("ZM PAYBOX", 13, green, true))
+        header.addView(label(title, 27, ink, true))
+        header.addView(label(subtitle, 14, muted, false))
+        root.addView(header)
+        root.addView(space(14))
         val scroll = ScrollView(this)
-        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(content)
-
-        content.addView(label("ZM PAYBOX", 26, Color.rgb(17, 35, 32), true))
-        content.addView(label("Merchant payment soundbox", 15, Color.rgb(98, 111, 108), false))
-        content.addView(space(22))
-
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(28, 30, 28, 30)
-            setBackgroundColor(Color.WHITE)
-        }
-        card.addView(label("DEMO MODE", 13, Color.rgb(20, 150, 100), true))
-        card.addView(label("₹0.00", 42, Color.rgb(18, 36, 32), true))
-        card.addView(label("No real payment connected", 14, Color.rgb(100, 110, 108), false))
-        statusText = label("Soundbox ready for demo", 14, Color.rgb(30, 120, 88), true)
-        card.addView(statusText)
-        content.addView(card)
-        content.addView(space(14))
-
-        content.addView(button("▶  Test announcement", Color.rgb(17, 142, 99)) {
-            speak("This is a demo announcement. No payment has been received.")
-        })
-        content.addView(space(8))
-        content.addView(button("＋  Add demo payment", Color.rgb(35, 48, 45)) {
-            demoCount++
-            val amount = if (demoCount % 2 == 0) 250 else 100
-            addHistory("DEMO • ₹$amount • Simulated payment")
-            speak("Demo. $amount rupees. Simulated payment only.")
-        })
-        content.addView(space(8))
-        content.addView(button("Notification access settings", Color.rgb(75, 85, 90)) {
-            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-        })
-        content.addView(space(18))
-        content.addView(label("Recent activity", 20, Color.rgb(20, 35, 32), true))
-        content.addView(label("Demo entries are not real transactions.", 13, Color.rgb(100, 110, 108), false))
-        historyBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        content.addView(historyBox)
-        content.addView(space(22))
-        content.addView(label("Safety: notifications, screenshots, and SMS are not bank verification. Real announcements require a payment provider's verified transaction event.", 13, Color.rgb(105, 112, 110), false))
-
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        status = label("Secure connection • Supabase", 12, muted, false)
+        root.addView(status)
         setContentView(root)
     }
 
-    private fun addHistory(text: String) {
-        historyBox.addView(label(text, 15, Color.rgb(60, 70, 68), false))
-        historyBox.addView(space(8))
+    private fun showAuth() {
+        baseScreen("Your business, in control.", "Sign in or create your merchant account.")
+        val card = card()
+        val email = field("Email address", false)
+        val password = field("Password (minimum 6 characters)", true)
+        val business = field("Your name / business name (for sign up)", false)
+        val phone = field("Mobile number (optional)", false)
+        val nameLabel = label("Create a merchant account", 18, ink, true)
+        card.addView(nameLabel)
+        card.addView(business)
+        card.addView(phone)
+        card.addView(space(6))
+        card.addView(email)
+        card.addView(space(10))
+        card.addView(password)
+        card.addView(space(14))
+        val submit = actionButton("Create account")
+        card.addView(submit)
+        val switch = textButton("Already registered? Sign in")
+        card.addView(switch)
+        content.addView(card)
+        content.addView(space(12))
+        content.addView(note("Your account and merchant data are stored securely. Email verification may be required before your first sign in."))
+        fun updateMode() {
+            nameLabel.text = if (isSignup) "Create a merchant account" else "Welcome back"
+            business.visibility = if (isSignup) View.VISIBLE else View.GONE
+            phone.visibility = if (isSignup) View.VISIBLE else View.GONE
+            submit.text = if (isSignup) "Create account" else "Sign in"
+            switch.text = if (isSignup) "Already registered? Sign in" else "New here? Create an account"
+        }
+        switch.setOnClickListener {
+            isSignup = !isSignup
+            updateMode()
+        }
+        updateMode()
+        submit.setOnClickListener {
+            val e = email.text.toString().trim()
+            val p = password.text.toString()
+            if (!e.contains("@") || p.length < 6 || (isSignup && business.text.toString().trim().length < 2)) {
+                toast("Enter a valid email, password, and required name.")
+                return@setOnClickListener
+            }
+            setBusy(submit, true)
+            val signupNow = isSignup
+            val payload = JSONObject().put("email", e).put("password", p)
+            request(if (signupNow) "/auth/v1/signup" else "/auth/v1/token?grant_type=password",
+                "POST", payload, null) { code, body ->
+                setBusy(submit, false)
+                if (code in 200..299) {
+                    val obj = JSONObject(body)
+                    val token = obj.optString("access_token")
+                    val uid = obj.optJSONObject("user")?.optString("id")
+                        ?: obj.optString("id")
+                    if (token.isNotBlank() && uid.isNotBlank()) {
+                        accessToken = token
+                        userId = uid
+                        prefs.edit().putString("access_token", token).putString("user_id", uid).apply()
+                        if (signupNow) {
+                            createMerchant(business.text.toString().trim(), phone.text.toString().trim(), e)
+                        } else {
+                            loadMerchant()
+                        }
+                    } else {
+                        toast("Account created. Verify your email, then sign in.")
+                        isSignup = false
+                        showAuth()
+                    }
+                } else {
+                    toast(errorMessage(body, if (signupNow) "Could not create account" else "Sign in failed"))
+                }
+            }
+        }
     }
 
-    private fun speak(text: String) {
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "zm-paybox-demo")
-        statusText.text = "Speaking demo announcement"
+    private fun createMerchant(name: String, phone: String, email: String) {
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val businessType = field("Business type (e.g. Retail, Restaurant)", false)
+        val address = field("Shop address", false)
+        val city = field("City", false)
+        val state = field("State", false)
+        val pincode = field("PIN code", false)
+        val upi = field("Merchant UPI ID (optional)", false)
+        form.addView(businessType); form.addView(address); form.addView(city)
+        form.addView(state); form.addView(pincode); form.addView(upi)
+        // Collect onboarding details on a dedicated screen.
+        baseScreen("Set up your shop", "These details help create your merchant profile.")
+        val panel = card()
+        panel.addView(label("Business details", 18, ink, true))
+        panel.addView(form)
+        val save = actionButton("Save business profile")
+        panel.addView(save)
+        content.addView(panel)
+        save.setOnClickListener {
+            if (address.text.isNotBlank() && city.text.isBlank()) {
+                toast("Please enter your city.")
+                return@setOnClickListener
+            }
+            setBusy(save, true)
+            val data = JSONObject()
+                .put("p_business_name", name)
+                .put("p_business_type", businessType.text.toString().ifBlank { "other" })
+                .put("p_contact_name", name)
+                .put("p_phone", phone)
+                .put("p_email", email)
+                .put("p_address", address.text.toString())
+                .put("p_city", city.text.toString())
+                .put("p_state", state.text.toString())
+                .put("p_pincode", pincode.text.toString())
+                .put("p_upi_id", upi.text.toString())
+            request("/rest/v1/rpc/create_merchant_account", "POST", data, accessToken) { code, body ->
+                setBusy(save, false)
+                if (code in 200..299) {
+                    val id = body.trim().trim('"')
+                    merchantId = id
+                    merchantName = name
+                    prefs.edit().putString("merchant_id", id).putString("merchant_name", name).apply()
+                    showDashboard()
+                } else {
+                    toast(errorMessage(body, "Could not save business profile"))
+                }
+            }
+        }
+    }
+
+    private fun loadMerchant() {
+        val uid = userId ?: run { showAuth(); return }
+        request("/rest/v1/merchants?select=id,business_name,city,upi_id,onboarding_status&owner_user_id=eq.$uid&limit=1",
+            "GET", null, accessToken) { code, body ->
+            if (code in 200..299) {
+                val arr = JSONArray(body)
+                if (arr.length() > 0) {
+                    val m = arr.getJSONObject(0)
+                    merchantId = m.optString("id")
+                    merchantName = m.optString("business_name", "My business")
+                    prefs.edit().putString("merchant_id", merchantId).putString("merchant_name", merchantName).apply()
+                    showDashboard()
+                } else {
+                    showAuth()
+                    toast("Please sign in again or complete merchant registration.")
+                }
+            } else {
+                if (code == 401) signOut()
+                else toast(errorMessage(body, "Unable to load merchant profile"))
+            }
+        }
+    }
+
+    private fun showDashboard() {
+        baseScreen("Good to see you.", merchantName.ifBlank { "Merchant dashboard" })
+        val hero = card()
+        hero.addView(label("PAYMENT SOUND BOX", 12, green, true))
+        hero.addView(label("Your counter. Your control.", 23, ink, true))
+        hero.addView(label("Live payment verification is not connected yet.", 14, muted, false))
+        hero.addView(space(8))
+        hero.addView(pill("PROVIDER NOT CONNECTED", Color.rgb(255, 244, 220), Color.rgb(137, 91, 15)))
+        content.addView(hero)
+        content.addView(space(12))
+        val profile = card()
+        profile.addView(label("Merchant profile", 18, ink, true))
+        profile.addView(label(merchantName, 16, ink, true))
+        profile.addView(label("Merchant ID: ${merchantId ?: "—"}", 11, muted, false))
+        profile.addView(label("Account status: Submitted for review", 13, muted, false))
+        content.addView(profile)
+        content.addView(space(12))
+        val sound = card()
+        sound.addView(label("Soundbox settings", 18, ink, true))
+        sound.addView(label("Announcement will only play for payments verified by an authorised payment provider.", 13, muted, false))
+        val test = actionButton("Test speaker")
+        sound.addView(test)
+        test.setOnClickListener { tts?.speak("ZM PayBox speaker test. This is not a payment confirmation.", TextToSpeech.QUEUE_FLUSH, null, "paybox-test") }
+        val settings = textButton("Open Android app settings")
+        sound.addView(settings)
+        settings.setOnClickListener { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
+        content.addView(sound)
+        content.addView(space(12))
+        val activity = card()
+        activity.addView(label("Recent payments", 18, ink, true))
+        activity.addView(label("Verified transactions from your payment provider will appear here.", 13, muted, false))
+        val refresh = textButton("Refresh transactions")
+        activity.addView(refresh)
+        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        activity.addView(rows)
+        content.addView(activity)
+        refresh.setOnClickListener { loadTransactions(rows) }
+        loadTransactions(rows)
+        content.addView(space(12))
+        val logout = textButton("Sign out")
+        content.addView(logout)
+        logout.setOnClickListener { signOut() }
+        content.addView(space(12))
+        content.addView(note("No demo payments are added. Customer payments are not confirmed from SMS or screenshots. Connect an authorised payment provider before using this as a live payment soundbox."))
+    }
+
+    private fun loadTransactions(target: LinearLayout) {
+        val mid = merchantId ?: return
+        request("/rest/v1/payment_transactions?select=id,amount_paise,status,payer_name,upi_reference,created_at&merchant_id=eq.$mid&order=created_at.desc&limit=20",
+            "GET", null, accessToken) { code, body ->
+            target.removeAllViews()
+            if (code in 200..299) {
+                val rows = JSONArray(body)
+                if (rows.length() == 0) {
+                    target.addView(label("No verified payments yet.", 14, muted, false))
+                } else {
+                    for (i in 0 until rows.length()) {
+                        val row = rows.getJSONObject(i)
+                        val amount = row.optLong("amount_paise") / 100.0
+                        val state = row.optString("status").uppercase(Locale.getDefault())
+                        target.addView(label("₹%.2f  •  %s".format(Locale.US, amount, state), 15, ink, true))
+                        target.addView(space(5))
+                    }
+                }
+            } else {
+                target.addView(label("Could not load payments right now.", 13, muted, false))
+            }
+        }
+    }
+
+    private fun request(path: String, method: String, body: JSONObject?, token: String?, done: (Int, String) -> Unit) {
+        io.execute {
+            var code = 0
+            var response = ""
+            try {
+                val conn = (URL(apiUrl + path).openConnection() as HttpURLConnection).apply {
+                    requestMethod = method
+                    connectTimeout = 15000
+                    readTimeout = 15000
+                    setRequestProperty("apikey", apiKey)
+                    setRequestProperty("Accept", "application/json")
+                    if (!token.isNullOrBlank()) setRequestProperty("Authorization", "Bearer $token")
+                    if (body != null) {
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json")
+                        OutputStreamWriter(outputStream, Charsets.UTF_8).use { it.write(body.toString()) }
+                    }
+                }
+                code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                response = stream?.bufferedReader()?.use { it.readText() } ?: ""
+                conn.disconnect()
+            } catch (e: Exception) {
+                response = e.message ?: "Network error"
+            }
+            runOnUiThread { done(code, response) }
+        }
+    }
+
+    private fun signOut() {
+        prefs.edit().clear().apply()
+        accessToken = null; userId = null; merchantId = null; merchantName = ""
+        isSignup = false
+        showAuth()
+    }
+
+    private fun errorMessage(body: String, fallback: String): String = try {
+        val obj = JSONObject(body)
+        obj.optString("msg").ifBlank { obj.optString("message").ifBlank { obj.optString("error_description").ifBlank { fallback } } }
+    } catch (_: Exception) { fallback }
+
+    private fun setBusy(button: Button, busy: Boolean) {
+        button.isEnabled = !busy
+        button.alpha = if (busy) 0.65f else 1f
+        if (busy) status.text = "Please wait…"
+        else status.text = "Secure connection • Supabase"
+    }
+
+    private fun card(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(18), dp(18), dp(18), dp(18))
+        background = rounded(Color.WHITE, dp(18), Color.rgb(232, 237, 234))
+    }
+
+    private fun field(hintText: String, password: Boolean): EditText = EditText(this).apply {
+        hint = hintText
+        textSize = 15f
+        setTextColor(ink)
+        setHintTextColor(muted)
+        setSingleLine(true)
+        inputType = if (password) 129 else if (hintText.contains("Email")) 33 else 1
+        background = rounded(Color.rgb(247, 249, 248), dp(12), Color.rgb(226, 233, 229))
+        setPadding(dp(13), dp(10), dp(13), dp(10))
+        layoutParams = LinearLayout.LayoutParams(-1, dp(52)).apply { bottomMargin = dp(9) }
+    }
+
+    private fun actionButton(text: String): Button = Button(this).apply {
+        this.text = text
+        isAllCaps = false
+        textSize = 15f
+        setTextColor(Color.WHITE)
+        background = rounded(green, dp(14))
+        layoutParams = LinearLayout.LayoutParams(-1, dp(52))
+    }
+
+    private fun textButton(text: String): TextView = TextView(this).apply {
+        this.text = text
+        textSize = 14f
+        setTextColor(green)
+        gravity = Gravity.CENTER
+        setPadding(0, dp(14), 0, dp(8))
+    }
+
+    private fun note(text: String): TextView = label(text, 12, muted, false).apply {
+        setPadding(dp(4), dp(8), dp(4), dp(8))
+    }
+
+    private fun pill(text: String, bg: Int, fg: Int): TextView = label(text, 11, fg, true).apply {
+        background = rounded(bg, dp(20))
+        setPadding(dp(12), dp(8), dp(12), dp(8))
     }
 
     private fun label(text: String, size: Int, color: Int, bold: Boolean): TextView =
@@ -96,25 +398,28 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             this.text = text
             textSize = size.toFloat()
             setTextColor(color)
-            if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setPadding(0, 8, 0, 8)
+            if (bold) setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, dp(4), 0, dp(4))
         }
 
-    private fun space(height: Int) = android.view.View(this).apply {
-        layoutParams = LinearLayout.LayoutParams(1, height)
+    private fun space(h: Int) = View(this).apply {
+        layoutParams = LinearLayout.LayoutParams(1, dp(h))
     }
 
-    private fun button(text: String, color: Int, action: () -> Unit): Button =
-        Button(this).apply {
-            this.text = text
-            setTextColor(Color.WHITE)
-            setBackgroundColor(color)
-            setOnClickListener { action() }
+    private fun rounded(color: Int, radius: Int, stroke: Int? = null): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = radius.toFloat()
+            if (stroke != null) setStroke(dp(1), stroke)
         }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 
     override fun onDestroy() {
         tts?.stop()
         tts?.shutdown()
+        io.shutdown()
         super.onDestroy()
     }
 }
