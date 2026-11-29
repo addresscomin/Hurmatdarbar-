@@ -92,83 +92,61 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun showAuth() {
-        baseScreen("Your business, in control.", "Sign in or create your merchant account.")
-        val card = card()
-        val email = field("Email address", false)
-        val password = field("Password (minimum 6 characters)", true)
-        val business = field("Your name / business name (for sign up)", false)
-        val phone = field("Mobile number (optional)", false)
-        val nameLabel = label("Create a merchant account", 18, ink, true)
-        card.addView(nameLabel)
-        card.addView(business)
-        card.addView(phone)
-        card.addView(space(6))
-        card.addView(email)
-        card.addView(space(10))
-        card.addView(password)
-        card.addView(space(14))
-        val submit = actionButton("Create account")
-        card.addView(submit)
-        val switch = textButton("Already registered? Sign in")
-        card.addView(switch)
-        content.addView(card)
+        baseScreen("Your business, in control.", "Sign in with the account issued by ZM PayBox support.")
+        val panel = card()
+        panel.addView(label("Shopkeeper sign in", 18, ink, true))
+        val email = field("Email / login ID", false)
+        val password = field("Password", true)
+        panel.addView(email)
+        panel.addView(password)
+        val submit = actionButton("Sign in")
+        panel.addView(submit)
+        val reset = textButton("Forgot password? Request a secure reset")
+        panel.addView(reset)
+        content.addView(panel)
         content.addView(space(12))
-        content.addView(note("Your account and merchant data are stored securely. Email verification may be required before your first sign in."))
-        fun updateMode() {
-            nameLabel.text = if (isSignup) "Create a merchant account" else "Welcome back"
-            business.visibility = if (isSignup) View.VISIBLE else View.GONE
-            phone.visibility = if (isSignup) View.VISIBLE else View.GONE
-            submit.text = if (isSignup) "Create account" else "Sign in"
-            switch.text = if (isSignup) "Already registered? Sign in" else "New here? Create an account"
+        content.addView(note("Shopkeeper accounts are issued by the platform administrator. Public self-registration is disabled. Never share your password or OTP."))
+        reset.setOnClickListener {
+            val e = email.text.toString().trim()
+            if (!e.contains("@")) {
+                toast("Enter your registered email first.")
+                return@setOnClickListener
+            }
+            val payload = JSONObject().put("email", e)
+            request("/auth/v1/recover", "POST", payload, null) { code, _ ->
+                toast(if (code in 200..299) "If this email is registered, a password reset email has been sent." else "Could not request reset. Contact platform support.")
+            }
         }
-        switch.setOnClickListener {
-            isSignup = !isSignup
-            updateMode()
-        }
-        updateMode()
         submit.setOnClickListener {
             val e = email.text.toString().trim()
             val p = password.text.toString()
-            if (!e.contains("@") || p.length < 6 || (isSignup && business.text.toString().trim().length < 2)) {
-                toast("Enter a valid email, password, and required name.")
+            if (!e.contains("@") || p.isBlank()) {
+                toast("Enter your registered login ID and password.")
                 return@setOnClickListener
             }
             setBusy(submit, true)
-            val signupNow = isSignup
-            if (signupNow) {
-                prefs.edit().putString("pending_business_name", business.text.toString().trim())
-                    .putString("pending_phone", phone.text.toString().trim())
-                    .putString("pending_email", e).apply()
-            }
             val payload = JSONObject().put("email", e).put("password", p)
-            request(if (signupNow) "/auth/v1/signup" else "/auth/v1/token?grant_type=password",
-                "POST", payload, null) { code, body ->
+            request("/auth/v1/token?grant_type=password", "POST", payload, null) { code, body ->
                 setBusy(submit, false)
                 if (code in 200..299) {
                     val obj = JSONObject(body)
                     val token = obj.optString("access_token")
-                    val uid = obj.optJSONObject("user")?.optString("id")
-                        ?: obj.optString("id")
+                    val uid = obj.optJSONObject("user")?.optString("id").orEmpty()
                     if (token.isNotBlank() && uid.isNotBlank()) {
                         accessToken = token
                         userId = uid
                         prefs.edit()
                             .putString("access_token", token)
-                            .putString("refresh_token", obj.optString("refresh_token").takeIf { it.isNotBlank() })
+                            .putString("refresh_token", obj.optString("refresh_token"))
                             .putString("user_id", uid)
+                            .putString("pending_email", e)
                             .apply()
-                        if (signupNow) {
-                            createMerchant(business.text.toString().trim(), phone.text.toString().trim(), e)
-                        } else {
-                            loadMerchant()
-                        }
+                        loadMerchant()
                     } else {
-                        toast("Account created. Verify your email, then sign in.")
-                        isSignup = false
-                        showAuth()
+                        toast("Sign in response was incomplete. Please try again.")
                     }
                 } else {
-                    toast(errorMessage(body, if (signupNow) "Could not create account" else "Sign in failed"))
+                    toast(errorMessage(body, "Sign in failed. Check your login details."))
                 }
             }
         }
@@ -257,7 +235,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun loadMerchant(retriedAfterRefresh: Boolean = false) {
         val uid = userId ?: run { showAuth(); return }
-        request("/rest/v1/merchants?select=id,business_name,city,upi_id,onboarding_status,phone,address,state,pincode,business_type&owner_user_id=eq.$uid&limit=1",
+        request("/rest/v1/merchants?select=id,business_name,city,upi_id,onboarding_status,account_status,phone,address,state,pincode,business_type&owner_user_id=eq.$uid&limit=1",
             "GET", null, accessToken) { code, body ->
             if (code in 200..299) {
                 val arr = JSONArray(body)
