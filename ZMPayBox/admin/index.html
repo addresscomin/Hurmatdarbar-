@@ -48,6 +48,21 @@ $("loginBtn").onclick=async()=>{
 };
 $("logoutBtn").onclick=()=>{session=null;adminId=null;$("dashboard").classList.add("hidden");$("login").classList.remove("hidden");$("password").value=""};
 $("refreshBtn").onclick=refresh;
+$("createShopBtn").onclick=createShopkeeper;
+async function createShopkeeper(){
+ const name=$("newShopName").value.trim(), email=$("newShopEmail").value.trim();
+ const button=$("createShopBtn"), result=$("createdCredentials");
+ if(name.length<2||!email.includes("@")){$("createMsg").textContent="Enter a valid name and email.";return}
+ button.disabled=true;$("createMsg").textContent="Creating secure account…";result.classList.add("hidden");
+ try{
+  const r=await fetch(API+"/functions/v1/platform-accounts",{method:"POST",headers:{"apikey":KEY,"Authorization":"Bearer "+session.access_token,"Content-Type":"application/json"},body:JSON.stringify({action:"create_shopkeeper",display_name:name,email})});
+  const j=await r.json();if(!r.ok)throw new Error(j.error||"Account creation failed");
+  result.textContent="LOGIN ID: "+j.email+" | TEMPORARY PASSWORD: "+j.temporary_password+" | Give these details to this shopkeeper once. They must change the password on first login.";
+  result.classList.remove("hidden");$("createMsg").textContent="Account created. Save/share these credentials securely now; this password will not be displayed again.";
+  $("newShopName").value="";$("newShopEmail").value="";
+ }catch(e){$("createMsg").textContent=e.message}
+ finally{button.disabled=false}
+}
 async function refresh(){await Promise.all([loadVerifications(),loadProviders()])}
 async function loadVerifications(){
  const box=$("verificationList");box.textContent="Loading…";
