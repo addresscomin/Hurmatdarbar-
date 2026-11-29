@@ -141,12 +141,57 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             .putString("user_id", uid)
                             .putString("pending_email", e)
                             .apply()
-                        loadMerchant()
+                        val appMeta = obj.optJSONObject("user")?.optJSONObject("app_metadata")
+                        if (appMeta?.optBoolean("must_change_password", false) == true) {
+                            showForcedPasswordChange()
+                        } else {
+                            loadMerchant()
+                        }
                     } else {
                         toast("Sign in response was incomplete. Please try again.")
                     }
                 } else {
                     toast(errorMessage(body, "Sign in failed. Check your login details."))
+                }
+            }
+        }
+    }
+
+    private fun showForcedPasswordChange() {
+        baseScreen("Secure your account", "Set a new password before using your shop dashboard.")
+        val panel = card()
+        panel.addView(label("Change temporary password", 18, ink, true))
+        val first = field("New password (at least 10 characters)", true)
+        val second = field("Confirm new password", true)
+        panel.addView(first)
+        panel.addView(second)
+        panel.addView(note("Choose a password only you know. Do not share it with the platform administrator or anyone else."))
+        val save = actionButton("Save new password")
+        panel.addView(save)
+        content.addView(panel)
+        save.setOnClickListener {
+            val p1 = first.text.toString()
+            val p2 = second.text.toString()
+            if (p1.length < 10 || p1 != p2) {
+                toast("Use at least 10 characters and make both passwords match.")
+                return@setOnClickListener
+            }
+            setBusy(save, true)
+            request("/auth/v1/user", "PUT", JSONObject().put("password", p1), accessToken) { code, body ->
+                if (code !in 200..299) {
+                    setBusy(save, false)
+                    toast(errorMessage(body, "Could not update password."))
+                    return@request
+                }
+                request("/functions/v1/platform-accounts", "POST",
+                    JSONObject().put("action", "clear_first_login_flag"), accessToken) { flagCode, _ ->
+                    setBusy(save, false)
+                    if (flagCode in 200..299) {
+                        toast("Password changed successfully.")
+                        loadMerchant()
+                    } else {
+                        toast("Password changed. Please sign out and contact platform support to finish account activation.")
+                    }
                 }
             }
         }
