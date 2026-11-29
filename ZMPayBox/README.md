@@ -34,19 +34,19 @@ select id from auth.users where lower(email) = lower('ADMIN_EMAIL_HERE')
 on conflict (user_id) do nothing;
 ```
 
-Do not grant admin access to shopkeeper accounts. Never put a service-role key in the admin HTML or Android app.
+Do not grant admin access to shopkeeper accounts. In Supabase Authentication settings, disable public user sign-ups; admin-created users are still provisioned through the server-side function. Turn on leaked-password protection as well. Never put a service-role key in the admin HTML or Android app.
 
 ## Supabase
 Project ref: `mijtttzxhguxyjaulekd` (Mumbai region).
 
 Core tables: `merchants`, `merchant_members`, `soundbox_devices`, `payment_transactions`, `soundbox_preferences`.
 
-Platform tables: `platform_admins`, `merchant_verification_requests`, `merchant_provider_connections`. The legacy `merchant_subscriptions` table is unused; no subscription or billing feature is enabled.
+Platform tables: `platform_admins`, `platform_issued_accounts`, `merchant_verification_requests`, `merchant_provider_connections`. The legacy `merchant_subscriptions` table is unused; no subscription or billing feature is enabled.
 
 RLS isolates each shopkeeper's records. Shop owners cannot self-approve verification or change admin-controlled account status. Payment transaction writes remain reserved for trusted server-side provider integration.
 
 ### Account provisioning function
-The `platform-accounts` Edge Function is deployed. It validates the signed-in platform admin against `platform_admins` before creating a shopkeeper Auth user. It uses the server-side `SUPABASE_SERVICE_ROLE_KEY`; this key must never be placed in the app or admin page. The function returns the temporary password once and marks the user for mandatory first-login password change.
+The `platform-accounts` Edge Function is deployed (version 3). The `platform_issued_accounts` table records issued IDs and account status with admin-only RLS. It validates the signed-in platform admin against `platform_admins` before creating a shopkeeper Auth user. It uses the server-side `SUPABASE_SERVICE_ROLE_KEY`; this key must never be placed in the app or admin page. The function returns the temporary password once and marks the user for mandatory first-login password change.
 
 ## Payment-provider connection
 The app currently records a shopkeeper's request to connect a provider. It does **not** collect API secrets or mark a provider connected. A production integration must use an authorised provider's supported merchant onboarding / connected-account flow, or another approved provider model, and store credentials only in a secure server-side secret store.
